@@ -11,6 +11,7 @@ import select
 import tempfile
 import threading
 import time
+from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
 from typing import BinaryIO, Callable
@@ -358,7 +359,8 @@ def diagnostic(event: str, *, level: str = "info", **fields: object) -> None:
         print(line, end="", flush=True)
         return
     path = Path(configured_path)
-    with _DIAGNOSTIC_LOCK:
+    # A full disk or an unwritable log must not stop the HID worker.
+    with _DIAGNOSTIC_LOCK, suppress(OSError):
         path.parent.mkdir(parents=True, exist_ok=True)
         try:
             if path.stat().st_size + len(line.encode("utf-8")) > MAX_DIAGNOSTIC_BYTES:

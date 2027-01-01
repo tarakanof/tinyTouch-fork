@@ -138,6 +138,13 @@ class StreamDecoderTests(unittest.TestCase):
 
 
 class DiagnosticTests(unittest.TestCase):
+    def test_unwritable_diagnostic_log_does_not_stop_the_worker(self):
+        with tempfile.TemporaryDirectory() as directory:
+            blocked = Path(directory) / "file"
+            blocked.touch()
+            with mock.patch.dict("os.environ", {"TINYTOUCH_DIAGNOSTIC_LOG": str(blocked / "helper.log")}):
+                diagnostic("worker.started")
+
     def test_structured_log_rotation_is_bounded(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "helper.log"
@@ -147,8 +154,12 @@ class DiagnosticTests(unittest.TestCase):
             ):
                 for sequence in range(5):
                     diagnostic("test.event", sequence=sequence, payload="x" * 40)
-            self.assertTrue(path.is_file())
-            self.assertTrue(path.with_suffix(".log.1").is_file())
+            self.assertEqual(
+                {file.name for file in path.parent.iterdir()},
+                {"helper.log", "helper.log.1", "helper.log.2"},
+            )
+            for suffix, sequence in (("", 4), (".1", 3), (".2", 2)):
+                self.assertIn(f'"sequence":{sequence}', path.with_suffix(".log" + suffix).read_text())
             self.assertLessEqual(path.stat().st_size, 150)
             self.assertEqual(path.stat().st_mode & 0o777, 0o600)
 
