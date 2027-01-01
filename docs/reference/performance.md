@@ -71,7 +71,7 @@ Each finished scan also logs where the sensor time went, right after
 | Event | Value |
 |---|---|
 | `scan_image_ms` | Touch until the sensor accepted an image |
-| `scan_image_tries` | Capture attempts needed for that image |
+| `scan_image_tries` | Attempts until that image, including any made while another command held the sensor |
 | `scan_extract_ms` | Extracting features from the image |
 | `scan_extract_error` | Sensor code when extraction failed (255: no reply); no search follows |
 | `scan_search_ms` | Searching the enrolled templates |

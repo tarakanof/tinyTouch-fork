@@ -14,6 +14,8 @@ typedef struct { uint16_t slot, score; fingerprint_scan_timing_t timing; } finge
 static TickType_t ticks, stop_at;
 static bool usb_sensor_probe_pending;
 static TickType_t usb_sensor_probe_at;
+static int bounce_at; // One high sample right after a lift, or -1.
+static int dropout_at, dropout_until; // Low samples while a finger stays down.
 static int touch_at, lift_at, second_touch_at, prompt_at, prompt_until;
 static int retry_count, attempts, matches, begins, cancels;
 static bool mismatch, sensor_ready;
@@ -30,7 +32,8 @@ static void vTaskDelay(TickType_t delay) {
   if (ticks >= stop_at) longjmp(finished, 1);
 }
 static bool fingerprint_present_hint(void) {
-  return (int)ticks >= second_touch_at ||
+  if ((int)ticks >= dropout_at && (int)ticks < dropout_until) return false;
+  return (int)ticks >= second_touch_at || (int)ticks == bounce_at ||
       ((int)ticks >= touch_at && (lift_at < 0 || (int)ticks < lift_at));
 }
 static bool fingerprint_prompted_authorization_active(void) {
@@ -74,7 +77,7 @@ static void reset(void) {
   second_touch_at = 10000;
   prompt_until = 0; retry_count = attempts = matches = begins = cancels = 0;
   mismatch = usb_sensor_probe_pending = false; sensor_ready = true;
-  cooldown_ms = 50; log_count = 0; timing = (fingerprint_scan_timing_t){0};
+  bounce_at = -1; dropout_at = dropout_until = -1; cooldown_ms = 50; log_count = 0; timing = (fingerprint_scan_timing_t){0};
 }
 static void run(void) {
   if (!setjmp(finished)) touch_hid_task(NULL);
@@ -119,12 +122,38 @@ int main(void) {
     assert(cancels == 1 && begins == 2 && matches == 1);
     reset(); cooldown_ms = 800; stop_at = 400; mismatch = true;
     lift_at = 18; second_touch_at = lift_at + gap; run();
-    assert(begins == 2 && attempts == 2 && matches == 0);
+    // After a completed scan, a gap shorter than the debounce is not a lift.
+    assert(begins == (gap < 5 ? 1 : 2) && attempts == begins && matches == 0);
   }
   // Contact bounce right after a cancelled touch is absorbed, not scanned.
   reset(); cooldown_ms = 800; retry_count = 10000;
   lift_at = 15; second_touch_at = 16; stop_at = 19; run();
   assert(begins == 1);
+  // So is bounce when a finger held long after its rejection, or after the
+  // capture window expired, finally lifts: debounce runs from the lift.
+  for (int bounce = 1; bounce <= 4; bounce++) {
+    reset(); cooldown_ms = 800; stop_at = 300; mismatch = true;
+    lift_at = 60; bounce_at = lift_at + bounce; run();
+    assert(begins == 1 && attempts == 1);
+    reset(); cooldown_ms = 800; stop_at = 300; retry_count = 10000;
+    lift_at = 120; bounce_at = lift_at + bounce; run();
+    assert(begins == 1 && cancels == 1);
+  }
+  // A dropout does not rescan a finger that stays down after its rejection or
+  // after the capture window expired.
+  for (int length = 1; length <= 4; length++) {
+    reset(); cooldown_ms = 800; stop_at = 300; mismatch = true;
+    dropout_at = 60; dropout_until = dropout_at + length; run();
+    assert(begins == 1 && attempts == 1);
+    reset(); cooldown_ms = 800; stop_at = 300; retry_count = 10000;
+    dropout_at = 120; dropout_until = dropout_at + length; run();
+    assert(begins == 1 && cancels == 1);
+    // Losing contact before the first image is different: the finger settling
+    // back is captured without another lift.
+    reset(); cooldown_ms = 800; stop_at = 300; retry_count = 3;
+    dropout_at = 12; dropout_until = dropout_at + length; run();
+    assert(begins == 2 && cancels == 1 && matches == 1);
+  }
   // A held finger still needs a lift after the capture window expires.
   reset(); cooldown_ms = 800; stop_at = 400; retry_count = 10000; run();
   assert(begins == 1 && cancels == 1);

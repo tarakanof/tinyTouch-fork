@@ -479,22 +479,32 @@ typedef enum {
   AUTH_STATE_WAITING_FOR_LIFT,
 } auth_state_t;
 
+// What must happen before the next touch may be captured.
+typedef enum {
+  // A touch was used: wait for a lift and the configured cooldown.
+  LIFT_COOLDOWN = 0,
+  // A scan was rejected or timed out with the finger down: wait until the line
+  // has stayed inactive, so a dropout cannot rescan the same finger.
+  LIFT_STEADY,
+  // Contact was lost before the sensor had an image. Nothing was scanned, so a
+  // finger that settles back is captured without another lift.
+  LIFT_SEEN,
+} lift_wait_t;
+
 typedef struct {
   auth_state_t state;
+  lift_wait_t lift_wait;
   TickType_t state_started;
   // A capture is allowed only after the touch line has been observed inactive.
   // GPIO2 is optional on some boards and can idle high when it is not wired.
   // Treating a static high level as a touch makes the device capture without a
   // user and can leave the sensor showing a failure result.
   bool presence_armed;
-  // Only a matched touch starts the configured cooldown.
-  bool cooldown;
   int64_t touch_started_us;
   int image_tries;
 } auth_runtime_t;
 
-// Ignores contact bounce after a touch that did nothing. Short enough that a
-// deliberate second touch is not lost.
+// Short enough that a deliberate second touch is not lost.
 static const uint32_t RETOUCH_DEBOUNCE_MS = 50;
 
 static void handle_fingerprint_match(fingerprint_match_t match) {
@@ -526,10 +536,10 @@ static void handle_fingerprint_match(fingerprint_match_t match) {
   }
 }
 
-static void auth_wait_for_lift(auth_runtime_t *runtime, TickType_t now, bool cooldown) {
+static void auth_wait_for_lift(auth_runtime_t *runtime, TickType_t now, lift_wait_t wait) {
   runtime->state = AUTH_STATE_WAITING_FOR_LIFT;
   runtime->state_started = now;
-  runtime->cooldown = cooldown;
+  runtime->lift_wait = wait;
 }
 
 static void log_scan_timing(const auth_runtime_t *runtime,
@@ -568,7 +578,7 @@ static void touch_hid_task(void *arg) {
       // so it cannot become a second background match and type into the CLI.
       runtime.presence_armed = false;
       if (runtime.state == AUTH_STATE_CAPTURING) usb_ccid_touch_cancel();
-      auth_wait_for_lift(&runtime, xTaskGetTickCount(), true);
+      auth_wait_for_lift(&runtime, xTaskGetTickCount(), LIFT_COOLDOWN);
       vTaskDelay(pdMS_TO_TICKS(10));
       continue;
     }
@@ -597,15 +607,16 @@ static void touch_hid_task(void *arg) {
     if (!present) runtime.presence_armed = true;
 
     if (runtime.state == AUTH_STATE_WAITING_FOR_LIFT) {
-      TickType_t waited = now - runtime.state_started;
-      // After a match, a touch made during the cooldown stays ignored until it
-      // lifts, so one unlock cannot type twice. A cancelled or rejected touch
-      // did nothing: once its lift has been seen, accept the next touch even
-      // if that finger is already down.
-      bool released = runtime.cooldown
-          ? !present && waited >= pdMS_TO_TICKS(device_config_touch_cooldown_ms())
-          : runtime.presence_armed && waited >= pdMS_TO_TICKS(RETOUCH_DEBOUNCE_MS);
-      if (released) runtime.state = AUTH_STATE_IDLE;
+      // Measure the steady release from the last sample with a finger down.
+      if (runtime.lift_wait == LIFT_STEADY && present) runtime.state_started = now;
+      uint32_t wait_ms = runtime.lift_wait == LIFT_COOLDOWN
+          ? device_config_touch_cooldown_ms() : RETOUCH_DEBOUNCE_MS;
+      // During the cooldown a new touch stays ignored until it lifts, so one
+      // unlock cannot type twice.
+      if ((!present || runtime.lift_wait == LIFT_SEEN) &&
+          (TickType_t)(now - runtime.state_started) >= pdMS_TO_TICKS(wait_ms)) {
+        runtime.state = AUTH_STATE_IDLE;
+      }
       vTaskDelay(pdMS_TO_TICKS(10));
       continue;
     }
@@ -616,7 +627,7 @@ static void touch_hid_task(void *arg) {
         (!present || (TickType_t)(now - runtime.state_started) >= pdMS_TO_TICKS(750))) {
       usb_ccid_touch_cancel();
       touch_pin_hid_log_event("finger_capture_cancelled", 0);
-      auth_wait_for_lift(&runtime, now, false);
+      auth_wait_for_lift(&runtime, now, present ? LIFT_STEADY : LIFT_SEEN);
       continue;
     }
 
@@ -661,7 +672,7 @@ static void touch_hid_task(void *arg) {
       usb_ccid_touch_cancel();
       touch_pin_hid_log_event("finger_no_match", 0);
       log_scan_timing(&runtime, &match.timing);
-      auth_wait_for_lift(&runtime, xTaskGetTickCount(), false);
+      auth_wait_for_lift(&runtime, xTaskGetTickCount(), LIFT_STEADY);
       continue;
     }
 
@@ -669,7 +680,7 @@ static void touch_hid_task(void *arg) {
     log_scan_timing(&runtime, &match.timing);
     // LED feedback runs independently, including its bounded return to idle.
     handle_fingerprint_match(match);
-    auth_wait_for_lift(&runtime, xTaskGetTickCount(), true);
+    auth_wait_for_lift(&runtime, xTaskGetTickCount(), LIFT_COOLDOWN);
   }
 }
 
