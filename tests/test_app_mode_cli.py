@@ -48,30 +48,19 @@ class AppModeTests(unittest.TestCase):
         self.assertEqual(prefix, "@tinytouch")
         self.assertEqual(json.loads(payload), {"event": "reconnect_needed", "mode": "hid"})
 
-    def test_sudo_uses_askpass(self):
-        calls = []
+    def test_pairing_uses_system_authorization_for_current_user(self):
+        import pwd
 
-        def run(command, **_kwargs):
-            calls.append(command)
-            return mock.Mock(returncode=1 if command == ["sudo", "-n", "-v"] else 0)
+        identity = "A" * 40
+        with redirect_stdout(io.StringIO()), mock.patch.dict(cli.os.environ, {"USER": "other"}):
+            command = cli.pairing_command(identity)
+        self.assertEqual(command[:2], ["/usr/bin/osascript", "-e"])
+        self.assertIn("with administrator privileges", command[2])
+        self.assertEqual(command[3:], [pwd.getpwuid(cli.os.getuid()).pw_name, identity])
 
-        with (
-            mock.patch.object(cli, "_sudo_session_ready", False),
-            mock.patch.object(cli.subprocess, "run", side_effect=run),
-            mock.patch.dict(cli.os.environ, {"SUDO_ASKPASS": "/bin/echo"}),
-            redirect_stdout(io.StringIO()),
-        ):
-            cli.authorize_macos()
-        self.assertEqual(calls, [["sudo", "-n", "-v"], ["sudo", "-A", "-v"]])
-
-    def test_sudo_without_askpass_fails_instead_of_waiting_for_a_terminal(self):
-        with (
-            mock.patch.object(cli, "_sudo_session_ready", False),
-            mock.patch.object(cli.subprocess, "run", return_value=mock.Mock(returncode=1)),
-            mock.patch.dict(cli.os.environ, {}, clear=True),
-        ):
-            with self.assertRaises(cli.ToolError):
-                cli.authorize_macos()
+    def test_pairing_rejects_invalid_identity(self):
+        with self.assertRaises(cli.ToolError):
+            cli.pairing_command("not a hash")
 
 
 if __name__ == "__main__":

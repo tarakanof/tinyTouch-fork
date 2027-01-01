@@ -62,7 +62,7 @@ LATEST_RELEASE_URL = "https://github.com/ZimengXiong/tinyTouch/releases/latest/d
 FACTORY_FLASH_URL = "https://docs.tinytouch.dev/flash"
 TLS = ssl.create_default_context(cafile=certifi.where())
 VERBOSE = False
-# Set by --app: secrets arrive on stdin, choices take their defaults, sudo uses SUDO_ASKPASS.
+# Set by --app: secrets arrive on stdin, choices take their defaults, macOS handles pairing authorization.
 APP_MODE = False
 _sound_process = None
 
@@ -476,14 +476,8 @@ def authorize_macos() -> None:
         stderr=subprocess.DEVNULL,
     )
     if cached.returncode:
-        if APP_MODE:
-            if not os.environ.get("SUDO_ASKPASS"):
-                raise ToolError("macOS authorization needs SUDO_ASKPASS in app mode.")
-            app_event("admin_authorization")
-            validated = subprocess.run(["sudo", "-A", "-v"], check=False, stdin=subprocess.DEVNULL)
-        else:
-            say("Authorize macOS in this terminal.")
-            validated = subprocess.run(["sudo", "-v"], check=False)
+        say("Authorize macOS in this terminal.")
+        validated = subprocess.run(["sudo", "-v"], check=False)
         if validated.returncode:
             raise ToolError("macOS authorization failed.")
     _sudo_session_ready = True
@@ -2606,6 +2600,26 @@ def wait_for_piv_identities(
     return [], []
 
 
+def pairing_command(identity: str) -> list[str]:
+    if not APP_MODE:
+        return ["sudo", "-n", "sc_auth", "pair", "-u", getpass.getuser(), "-h", identity]
+
+    # Only macOS handles the admin credential. Pass data separately from
+    # AppleScript source and shell-quote each argument inside the script.
+    import pwd
+
+    if not re.fullmatch(r"[0-9a-fA-F]{40}", identity):
+        raise ToolError("Invalid PIV identity.")
+    user = pwd.getpwuid(os.getuid()).pw_name
+    script = """on run argv
+        set accountName to quoted form of (item 1 of argv)
+        set cardHash to quoted form of (item 2 of argv)
+        do shell script "/usr/sbin/sc_auth pair -u " & accountName & " -h " & cardHash & " 2>&1" with administrator privileges
+    end run"""
+    app_event("admin_authorization")
+    return ["/usr/bin/osascript", "-e", script, user, identity]
+
+
 def command_pair(
     args: argparse.Namespace,
     *,
@@ -2638,7 +2652,8 @@ def command_pair(
         identity = available[0]
     # Obtain sudo first, then grant fresh device presence. Enrollment and a
     # terminal password prompt can outlive firmware's short PIV authorization.
-    authorize_macos()
+    if not APP_MODE:
+        authorize_macos()
     # Selecting an identity or entering the macOS password can outlast the
     # discovery window. Reopen first, then grant presence after the USB reset.
     reopened = prepare_piv_discovery(port, refresh=True)
@@ -2659,7 +2674,7 @@ def command_pair(
     keychain_warning = False
     try:
         result = run(
-            ["sudo", "-n", "sc_auth", "pair", "-u", getpass.getuser(), "-h", identity],
+            pairing_command(identity),
             text=True,
             capture_output=True,
         )

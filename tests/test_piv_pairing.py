@@ -41,6 +41,13 @@ class PivPairingTests(unittest.TestCase):
             )
         )
 
+    def test_app_pairs_without_terminal_authorization(self):
+        with mock.patch.object(cli, "APP_MODE", True):
+            cli.command_pair(self.args)
+        cli.authorize_macos.assert_not_called()
+        self.assertEqual(self.run.call_args.args[0][0], "/usr/bin/osascript")
+        self.assertEqual(self.run.call_args.args[0][-1], IDENTITY)
+
     def test_verified_pairing_survives_a_keychain_warning_on_either_stream(self):
         for stdout, stderr in ((KEYCHAIN_WARNING, ""), ("", KEYCHAIN_WARNING)):
             with self.subTest(stdout=bool(stdout)):
