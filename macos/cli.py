@@ -62,7 +62,7 @@ LATEST_RELEASE_URL = "https://github.com/ZimengXiong/tinyTouch/releases/latest/d
 FACTORY_FLASH_URL = "https://docs.tinytouch.dev/flash"
 TLS = ssl.create_default_context(cafile=certifi.where())
 VERBOSE = False
-# Set by --app: secrets arrive on stdin, choices take their defaults, sudo uses SUDO_ASKPASS.
+# Set by --app: secrets arrive on stdin, choices take their defaults, macOS handles pairing authorization.
 APP_MODE = False
 _sound_process = None
 
@@ -476,14 +476,8 @@ def authorize_macos() -> None:
         stderr=subprocess.DEVNULL,
     )
     if cached.returncode:
-        if APP_MODE:
-            if not os.environ.get("SUDO_ASKPASS"):
-                raise ToolError("macOS authorization needs SUDO_ASKPASS in app mode.")
-            app_event("admin_authorization")
-            validated = subprocess.run(["sudo", "-A", "-v"], check=False, stdin=subprocess.DEVNULL)
-        else:
-            say("Authorize macOS in this terminal.")
-            validated = subprocess.run(["sudo", "-v"], check=False)
+        say("Authorize macOS in this terminal.")
+        validated = subprocess.run(["sudo", "-v"], check=False)
         if validated.returncode:
             raise ToolError("macOS authorization failed.")
     _sudo_session_ready = True
@@ -2555,7 +2549,7 @@ def paired_piv_identities() -> list[str]:
 def user_piv_identities() -> list[str]:
     """Return smart-card identities registered to the current Mac user."""
     result = subprocess.run(
-        ["sc_auth", "list", "-u", getpass.getuser()],
+        ["sc_auth", "list", "-u", pairing_user()],
         check=False,
         text=True,
         capture_output=True,
@@ -2606,6 +2600,75 @@ def wait_for_piv_identities(
     return [], []
 
 
+def pairing_user() -> str:
+    if not APP_MODE:
+        return getpass.getuser()
+    import pwd
+
+    return pwd.getpwuid(os.getuid()).pw_name
+
+
+# Both privileged requests share one AppleScript authorization session.
+# EOF before the go signal means the CLI stopped or the touch failed.
+PAIR_SCRIPT = r"""use framework "Foundation"
+use scripting additions
+on run argv
+    do shell script "/usr/bin/true" with administrator privileges
+    set readyData to (current application's NSString's stringWithString:"ready" & linefeed)'s dataUsingEncoding:4
+    current application's NSFileHandle's fileHandleWithStandardOutput()'s writeData:readyData
+    set signalData to current application's NSFileHandle's fileHandleWithStandardInput()'s readDataOfLength:1
+    if (signalData's |length|() as integer) is not 1 then return
+    set accountName to quoted form of (item 1 of argv)
+    set cardHash to quoted form of (item 2 of argv)
+    set cmd to "/usr/sbin/sc_auth pair -u " & accountName & " -h " & cardHash
+    do shell script "out=$(" & cmd & " 2>&1) || { echo \"$out\" >&2; exit 1; }; echo \"$out\"" with administrator privileges
+end run
+"""
+
+
+def pairing_command(identity: str) -> list[str]:
+    if not APP_MODE:
+        return ["sudo", "-n", "sc_auth", "pair", "-u", pairing_user(), "-h", identity]
+    if not re.fullmatch(r"[0-9a-fA-F]{40}", identity):
+        raise ToolError("Invalid PIV identity.")
+    return ["/usr/bin/osascript", "-e", PAIR_SCRIPT, pairing_user(), identity]
+
+
+def pairing_error(detail: str) -> ToolError:
+    if "(-128)" in detail:
+        return ToolError("macOS authorization was cancelled.")
+    message = detail.partition("execution error:")[-1] if "execution error:" in detail else detail
+    message = re.sub(r"\s+\(-?\d+\)$", "", message.strip())
+    return ToolError(message or "macOS could not authorize or complete smart card pairing.")
+
+
+@contextmanager
+def authorize_pairing(identity: str):
+    command = pairing_command(identity)
+    if not APP_MODE:
+        authorize_macos()
+        yield lambda: run(command, text=True, capture_output=True)
+        return
+
+    app_event("admin_authorization")
+    with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                          stderr=subprocess.PIPE, text=True) as process:
+        try:
+            if process.stdout.readline() != "ready\n":
+                raise pairing_error(process.stderr.read())
+
+            def pair():
+                output, error = process.communicate("1")
+                if process.returncode:
+                    raise pairing_error(error)
+                return subprocess.CompletedProcess(command, 0, output, error)
+
+            yield pair
+        finally:
+            if process.poll() is None:
+                process.kill()
+
+
 def command_pair(
     args: argparse.Namespace,
     *,
@@ -2636,52 +2699,47 @@ def command_pair(
             raise ToolError("Invalid identity selection.") from exc
     else:
         identity = available[0]
-    # Obtain sudo first, then grant fresh device presence. Enrollment and a
-    # terminal password prompt can outlive firmware's short PIV authorization.
-    authorize_macos()
-    # Selecting an identity or entering the macOS password can outlast the
-    # discovery window. Reopen first, then grant presence after the USB reset.
-    reopened = prepare_piv_discovery(port, refresh=True)
-    if reopened:
-        _, available_now = wait_for_piv_identities()
-        if identity not in available_now and identity not in paired_piv_identities():
-            raise ToolError("The selected PIV identity is no longer available. Try pairing again.")
-    say("")
-    if reopened is not False:
-        unlock(
-            port,
-            explain_pin=True,
-            reason="pair PIV with this Mac",
-        )
-    else:
-        # Refresh authorized a card that was already visible, without a reset.
-        explain_piv_pin()
-    keychain_warning = False
-    try:
-        result = run(
-            ["sudo", "-n", "sc_auth", "pair", "-u", getpass.getuser(), "-h", identity],
-            text=True,
-            capture_output=True,
-        )
-        pair_output = "\n".join(
-            output
-            for output in (result.stdout, result.stderr)
-            if isinstance(output, str)
-        )
-        keychain_warning = (
-            "password will be required after next SmartCard login" in pair_output
-        )
-    except ToolError as exc:
-        # sc_auth can persist the user pairing before a later card proof fails.
-        # Treat that partial command result as success only when macOS confirms
-        # that it paired the identity selected above.
-        paired_after, _ = piv_identities()
-        if identity not in paired_after:
-            if "CryptoTokenKit error -8" in str(exc):
-                raise ToolError(
-                    "macOS rejected this PIV identity. Run 'tinytouch update'. Then run setup again."
-                ) from exc
-            raise
+    # Complete the administrator prompt before granting short-lived presence.
+    with authorize_pairing(identity) as pair:
+        # Selecting an identity or entering the macOS password can outlast the
+        # discovery window. Reopen first, then grant presence after the USB reset.
+        reopened = prepare_piv_discovery(port, refresh=True)
+        if reopened:
+            _, available_now = wait_for_piv_identities()
+            if identity not in available_now and identity not in paired_piv_identities():
+                raise ToolError("The selected PIV identity is no longer available. Try pairing again.")
+        say("")
+        if reopened is not False:
+            unlock(
+                port,
+                explain_pin=True,
+                reason="pair PIV with this Mac",
+            )
+        else:
+            # Refresh authorized a card that was already visible, without a reset.
+            explain_piv_pin()
+        keychain_warning = False
+        try:
+            result = pair()
+            pair_output = "\n".join(
+                output
+                for output in (result.stdout, result.stderr)
+                if isinstance(output, str)
+            )
+            keychain_warning = (
+                "password will be required after next SmartCard login" in pair_output
+            )
+        except ToolError as exc:
+            # sc_auth can persist the user pairing before a later card proof fails.
+            # Treat that partial command result as success only when macOS confirms
+            # that it paired the identity selected above.
+            paired_after, _ = piv_identities()
+            if identity not in paired_after:
+                if "CryptoTokenKit error -8" in str(exc):
+                    raise ToolError(
+                        "macOS rejected this PIV identity. Run 'tinytouch update'. Then run setup again."
+                    ) from exc
+                raise
     if keychain_warning:
         # macOS can complete login pairing without automatic Keychain unlock.
         # Confirm the selected user's pairing before preserving that result.

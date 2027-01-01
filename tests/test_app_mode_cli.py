@@ -48,30 +48,49 @@ class AppModeTests(unittest.TestCase):
         self.assertEqual(prefix, "@tinytouch")
         self.assertEqual(json.loads(payload), {"event": "reconnect_needed", "mode": "hid"})
 
-    def test_sudo_uses_askpass(self):
-        calls = []
+    def test_pairing_uses_system_authorization_for_current_user(self):
+        import pwd
 
-        def run(command, **_kwargs):
-            calls.append(command)
-            return mock.Mock(returncode=1 if command == ["sudo", "-n", "-v"] else 0)
+        identity = "A" * 40
+        with redirect_stdout(io.StringIO()), mock.patch.dict(cli.os.environ, {"USER": "other"}):
+            command = cli.pairing_command(identity)
+        self.assertEqual(command[:2], ["/usr/bin/osascript", "-e"])
+        self.assertIn("with administrator privileges", command[2])
+        self.assertEqual(command[3:], [pwd.getpwuid(cli.os.getuid()).pw_name, identity])
 
-        with (
-            mock.patch.object(cli, "_sudo_session_ready", False),
-            mock.patch.object(cli.subprocess, "run", side_effect=run),
-            mock.patch.dict(cli.os.environ, {"SUDO_ASKPASS": "/bin/echo"}),
-            redirect_stdout(io.StringIO()),
-        ):
-            cli.authorize_macos()
-        self.assertEqual(calls, [["sudo", "-n", "-v"], ["sudo", "-A", "-v"]])
+    def test_pairing_verifies_the_same_account(self):
+        with mock.patch.dict(cli.os.environ, {"USER": "other", "LOGNAME": "other"}), \
+                mock.patch.object(cli.subprocess, "run", return_value=mock.Mock(returncode=0, stdout="")) as run:
+            cli.user_piv_identities()
+            self.assertEqual(run.call_args.args[0][-1], cli.pairing_command("A" * 40)[-2])
 
-    def test_sudo_without_askpass_fails_instead_of_waiting_for_a_terminal(self):
-        with (
-            mock.patch.object(cli, "_sudo_session_ready", False),
-            mock.patch.object(cli.subprocess, "run", return_value=mock.Mock(returncode=1)),
-            mock.patch.dict(cli.os.environ, {}, clear=True),
-        ):
-            with self.assertRaises(cli.ToolError):
-                cli.authorize_macos()
+    def test_pairing_preserves_card_proof_diagnostic(self):
+        with mock.patch.object(cli.subprocess, "Popen") as launch:
+            process = launch.return_value.__enter__.return_value
+            process.stdout.readline.return_value = "ready\n"
+            process.communicate.return_value = ("", "execution error: CryptoTokenKit error -8")
+            process.returncode = 1
+            with cli.authorize_pairing("A" * 40) as pair:
+                with self.assertRaisesRegex(cli.ToolError, "CryptoTokenKit error -8"):
+                    pair()
+
+    def test_pairing_preserves_other_diagnostics_without_script_wrapper(self):
+        error = cli.pairing_error("12:34: execution error: Account unavailable (1)\n")
+        self.assertEqual(str(error), "Account unavailable")
+
+    @unittest.skipUnless(cli.sys.platform == "darwin", "needs macOS scripting additions")
+    def test_unprivileged_pairing_handshake(self):
+        script = cli.PAIR_SCRIPT.replace(" with administrator privileges", "").replace(
+            "/usr/sbin/sc_auth", "/bin/echo"
+        )
+        with mock.patch.object(cli, "PAIR_SCRIPT", script):
+            with cli.authorize_pairing("A" * 40) as pair:
+                result = pair()
+        self.assertEqual(result.stdout.strip(), f"pair -u {cli.pairing_user()} -h {'A' * 40}")
+
+    def test_pairing_rejects_invalid_identity(self):
+        with self.assertRaises(cli.ToolError):
+            cli.pairing_command("not a hash")
 
 
 if __name__ == "__main__":
