@@ -25,14 +25,16 @@ int main(void) {
   assert(near(match.timing.extract_ms, 120) && near(match.timing.search_ms, 90));
   assert(!match.timing.fallback_ran && !match.timing.fallback_ms && !match.timing.extract_error);
 
-  // "Not found" still runs the per-slot pass; its cost is now visible.
-  search_confirm = 9; match = scan();
-  assert(match.slot == 0 && match.timing.fallback_ran);
-  assert(near(match.timing.search_ms, 90) && match.timing.fallback_ms >= 40 * 30);
+  // "Not found" is final: no slot-by-slot pass, even if it would have matched.
+  slot_match = true; search_confirm = 9; match = scan();
+  assert(match.slot == 0 && !match.timing.fallback_ran && near(match.timing.search_ms, 90));
 
-  // A rescue by that pass is distinguishable from an ordinary match.
-  slot_match = true; match = scan();
+  // A search the sensor could not run still falls back to single slots, and a
+  // match found that way is distinguishable from an ordinary one.
+  search_confirm = 1; match = scan();
   assert(match.slot != 0 && match.timing.fallback_ran && match.timing.fallback_ms >= 30);
+  slot_match = false; match = scan();
+  assert(match.slot == 0 && match.timing.fallback_ran && match.timing.fallback_ms >= 40 * 30);
 
   // Results of an earlier scan never leak into the next one.
   extract_confirm = 6; match = scan();

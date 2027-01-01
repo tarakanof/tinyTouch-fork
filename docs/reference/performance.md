@@ -75,10 +75,10 @@ Each finished scan also logs where the sensor time went, right after
 | `scan_extract_ms` | Extracting features from the image |
 | `scan_extract_error` | Sensor code when extraction failed (255: no reply); no search follows |
 | `scan_search_ms` | Searching the enrolled templates |
-| `scan_fallback_ms` | Comparing slots one by one after the search found nothing |
+| `scan_fallback_ms` | Comparing slots one by one after the search command failed |
 
-`scan_fallback_ms` after `finger_matched` means the search missed a finger that the
-slot-by-slot pass then accepted.
+The sensor's "not found" answer is final; the slot-by-slot pass runs only when the
+sensor could not complete the search.
 
 Compare several first unlocks after connection, steady-state unlocks, and wake from
 sleep. Check the actual login field as well as logs: completed USB transfers do not

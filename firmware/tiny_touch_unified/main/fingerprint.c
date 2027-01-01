@@ -551,6 +551,12 @@ static fingerprint_match_t fingerprint_match_captured(bool quiet) {
   } else if (!quiet) {
     ESP_LOGW(TAG, "search failed confirm=0x%02x len=%u", confirm, (unsigned)search_len);
   }
+  if (searched && confirm == 0x09) {
+    // The sensor compared the finger with its whole library. Comparing each
+    // slot again only kept it busy for another second, ignoring new touches.
+    if (!quiet) show_result(false);
+    return no_match;
+  }
 
   step_started = esp_timer_get_time();
   scan_timing.fallback_ran = true;

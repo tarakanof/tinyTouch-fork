@@ -11,7 +11,7 @@ typedef struct {
   uint32_t extract_ms;
   uint32_t search_ms;
   uint32_t fallback_ms;
-  bool fallback_ran;       // The per-slot pass after an unsuccessful search.
+  bool fallback_ran;       // The per-slot pass after a search error.
   uint8_t extract_error;   // Sensor confirmation code; 0 when extraction worked.
 } fingerprint_scan_timing_t;
 
