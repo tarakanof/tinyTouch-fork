@@ -145,12 +145,24 @@ class DiagnosticTests(unittest.TestCase):
             with mock.patch.dict("os.environ", {"TINYTOUCH_DIAGNOSTIC_LOG": str(blocked / "helper.log")}):
                 diagnostic("worker.started")
 
+    def test_upgrade_keeps_only_complete_recent_lines_from_an_oversized_log(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "helper.log"
+            path.write_bytes(b"x" * 500 + b"\nrecent\n")
+            with (
+                mock.patch.dict("os.environ", {"TINYTOUCH_DIAGNOSTIC_LOG": str(path)}),
+                mock.patch.object(runtime, "MAX_DIAGNOSTIC_BYTES", 160),
+            ):
+                diagnostic("worker.started")
+            self.assertEqual(path.with_suffix(".log.1").read_bytes(), b"recent\n")
+            self.assertIn("worker.started", path.read_text())
+
     def test_structured_log_rotation_is_bounded(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "helper.log"
             with (
                 mock.patch.dict("os.environ", {"TINYTOUCH_DIAGNOSTIC_LOG": str(path)}),
-                mock.patch.object(runtime, "MAX_DIAGNOSTIC_BYTES", 100),
+                mock.patch.object(runtime, "MAX_DIAGNOSTIC_BYTES", 160),
             ):
                 for sequence in range(5):
                     diagnostic("test.event", sequence=sequence, payload="x" * 40)
