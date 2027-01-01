@@ -41,12 +41,27 @@ class PivPairingTests(unittest.TestCase):
             )
         )
 
-    def test_app_pairs_without_terminal_authorization(self):
-        with mock.patch.object(cli, "APP_MODE", True):
+    def test_app_authorizes_before_fresh_presence(self):
+        events = []
+        process = mock.MagicMock(returncode=0)
+        process.stdout.readline.side_effect = lambda: events.append("authorized") or "ready\n"
+        process.communicate.side_effect = lambda signal: events.append(signal) or ("", "")
+        cli.unlock.side_effect = lambda *a, **kw: events.append("touch")
+        with mock.patch.object(cli, "APP_MODE", True), mock.patch.object(cli.subprocess, "Popen") as launch:
+            launch.return_value.__enter__.return_value = process
             cli.command_pair(self.args)
         cli.authorize_macos.assert_not_called()
-        self.assertEqual(self.run.call_args.args[0][0], "/usr/bin/osascript")
-        self.assertEqual(self.run.call_args.args[0][-1], IDENTITY)
+        self.assertEqual(events, ["authorized", "touch", "1"])
+
+    def test_cancel_before_presence_stops_pairing(self):
+        with mock.patch.object(cli, "APP_MODE", True), mock.patch.object(cli.subprocess, "Popen") as launch:
+            process = launch.return_value.__enter__.return_value
+            process.stdout.readline.return_value = ""
+            process.stderr.read.return_value = "User canceled. (-128)"
+            with self.assertRaisesRegex(cli.ToolError, "authorization was cancelled"):
+                cli.command_pair(self.args)
+            cli.unlock.assert_not_called()
+            process.communicate.assert_not_called()
 
     def test_verified_pairing_survives_a_keychain_warning_on_either_stream(self):
         for stdout, stderr in ((KEYCHAIN_WARNING, ""), ("", KEYCHAIN_WARNING)):

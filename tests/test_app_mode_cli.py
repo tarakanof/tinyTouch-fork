@@ -58,6 +58,22 @@ class AppModeTests(unittest.TestCase):
         self.assertIn("with administrator privileges", command[2])
         self.assertEqual(command[3:], [pwd.getpwuid(cli.os.getuid()).pw_name, identity])
 
+    def test_pairing_verifies_the_same_account(self):
+        with mock.patch.dict(cli.os.environ, {"USER": "other", "LOGNAME": "other"}), \
+                mock.patch.object(cli.subprocess, "run", return_value=mock.Mock(returncode=0, stdout="")) as run:
+            cli.user_piv_identities()
+            self.assertEqual(run.call_args.args[0][-1], cli.pairing_command("A" * 40)[-2])
+
+    def test_pairing_preserves_card_proof_diagnostic(self):
+        with mock.patch.object(cli.subprocess, "Popen") as launch:
+            process = launch.return_value.__enter__.return_value
+            process.stdout.readline.return_value = "ready\n"
+            process.communicate.return_value = ("", "execution error: CryptoTokenKit error -8")
+            process.returncode = 1
+            with cli.authorize_pairing("A" * 40) as pair:
+                with self.assertRaisesRegex(cli.ToolError, "CryptoTokenKit error -8"):
+                    pair()
+
     def test_pairing_rejects_invalid_identity(self):
         with self.assertRaises(cli.ToolError):
             cli.pairing_command("not a hash")
