@@ -74,6 +74,20 @@ class AppModeTests(unittest.TestCase):
                 with self.assertRaisesRegex(cli.ToolError, "CryptoTokenKit error -8"):
                     pair()
 
+    def test_pairing_preserves_other_diagnostics_without_script_wrapper(self):
+        error = cli.pairing_error("12:34: execution error: Account unavailable (1)\n")
+        self.assertEqual(str(error), "Account unavailable")
+
+    @unittest.skipUnless(cli.sys.platform == "darwin", "needs macOS scripting additions")
+    def test_unprivileged_pairing_handshake(self):
+        script = cli.PAIR_SCRIPT.replace(" with administrator privileges", "").replace(
+            "/usr/sbin/sc_auth", "/bin/echo"
+        )
+        with mock.patch.object(cli, "PAIR_SCRIPT", script):
+            with cli.authorize_pairing("A" * 40) as pair:
+                result = pair()
+        self.assertEqual(result.stdout.strip(), f"pair -u {cli.pairing_user()} -h {'A' * 40}")
+
     def test_pairing_rejects_invalid_identity(self):
         with self.assertRaises(cli.ToolError):
             cli.pairing_command("not a hash")

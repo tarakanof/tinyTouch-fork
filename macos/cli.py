@@ -2637,9 +2637,9 @@ def pairing_command(identity: str) -> list[str]:
 def pairing_error(detail: str) -> ToolError:
     if "(-128)" in detail:
         return ToolError("macOS authorization was cancelled.")
-    if "CryptoTokenKit error -8" in detail:
-        return ToolError("CryptoTokenKit error -8")
-    return ToolError("macOS could not authorize or complete smart card pairing.")
+    message = detail.partition("execution error:")[-1] if "execution error:" in detail else detail
+    message = re.sub(r"\s+\(-?\d+\)$", "", message.strip())
+    return ToolError(message or "macOS could not authorize or complete smart card pairing.")
 
 
 @contextmanager
