@@ -70,10 +70,13 @@ static bool aura_command(uint8_t effect, uint8_t start, uint8_t end, uint8_t cyc
 /* led */
 /* schedule */
 
-typedef struct { uint16_t slot, score; } fingerprint_match_t;
-static fingerprint_match_t expected_match = {1, 99};
+typedef struct { int64_t image_at_us; uint32_t extract_ms; } fingerprint_scan_timing_t;
+typedef struct { uint16_t slot, score; fingerprint_scan_timing_t timing; } fingerprint_match_t;
+static fingerprint_match_t expected_match = {.slot = 1, .score = 99};
+static fingerprint_scan_timing_t scan_timing;
+static int64_t esp_timer_get_time(void) { return (int64_t)ticks * 10000 + 1; }
 static fingerprint_match_t fingerprint_match_captured(bool quiet) {
-  assert(quiet && mutex_held); return expected_match;
+  assert(quiet && mutex_held); scan_timing.extract_ms = 7; return expected_match;
 }
 /* matcher */
 
@@ -120,6 +123,7 @@ int main(void) {
   reset(); ack();
   fingerprint_match_t match = fingerprint_authorize_poll_match();
   assert(match.slot == 1 && aura_count == 0 && ticks == 0 && notifications == 1);
+  assert(match.timing.image_at_us == 1 && match.timing.extract_ms == 7);
   assert(service_result_led() == 35 && last_aura == FP_LED_GREEN);
   ticks = 34; assert(service_result_led() == 1 && aura_count == 1);
   ticks = 35; assert(service_result_led() == portMAX_DELAY && last_aura == FP_LED_BLUE);
@@ -173,6 +177,7 @@ int main(void) {
   assert(!fingerprint_try_poll_match(&match) && match.slot == 0 && writes == 0);
   reset(); const uint8_t no_image[] = {2}; packet(7, no_image, sizeof(no_image));
   assert(!fingerprint_try_poll_match(&match) && match.slot == 0 && ready);
+  assert(match.timing.image_at_us == 0);
   assert(notifications == 0 && !mutex_held);
   reset(); ack(); expected_match.slot = 0;
   assert(fingerprint_try_poll_match(&match) && match.slot == 0 && notifications == 1);

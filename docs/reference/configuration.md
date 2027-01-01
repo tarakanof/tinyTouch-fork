@@ -20,7 +20,7 @@ points. `tinytouch config` displays saved values beside defaults.
 | `piv_delay_ms` | `50` | 0–5000 ms | Delay before automatic PIV PIN entry |
 | `typing_delay_ms` | `1` | 1–100 ms | Delay after each HID key press and release |
 | `submit_enter` | `on` | `on`/`off`, `1`/`0` | Press Enter after typing the password or automatic PIV PIN |
-| `touch_cooldown_ms` | `800` | 100–5000 ms | Minimum interval between touch actions |
+| `touch_cooldown_ms` | `800` | 100–5000 ms | Minimum interval after a matched touch; cancelled and rejected touches can be retried at once |
 | `led_idle_color` | `blue` | Palette below | Idle and enrollment color |
 | `led_success_color` | `green` | Palette below | Fingerprint match color |
 | `led_failure_color` | `red` | Palette below | Failed fingerprint match color |

@@ -39,6 +39,9 @@ static uint8_t reject_manual, physical_led;
 static unsigned manual_commands, automatic_lights, capture_commands, search_commands;
 static unsigned visible_green, visible_red;
 static int drop_led, drop_manual;
+static unsigned command_ms[256]; // Simulated sensor time per instruction.
+static uint8_t extract_confirm, search_confirm;
+static bool slot_match;
 
 esp_reset_reason_t esp_reset_reason(void) { return reset_reason; }
 static void sensor_power_cycle(void) {
@@ -56,6 +59,7 @@ static void automatic_light(uint8_t color) {
 }
 
 TickType_t xTaskGetTickCount(void) { return clock_ticks++; }
+int64_t esp_timer_get_time(void) { return (int64_t)clock_ticks * 1000; }
 void vTaskDelay(TickType_t ticks) { clock_ticks += ticks; }
 SemaphoreHandle_t xSemaphoreCreateMutex(void) { return &mutexes[mutex_count++]; }
 int xSemaphoreTake(SemaphoreHandle_t mutex, TickType_t ticks) {
@@ -149,6 +153,7 @@ int uart_write_bytes(uart_port_t port, const void *data, size_t size) {
   (void)port; memcpy(request + request_len, data, size); request_len += size;
   if (request_len < 9 || request_len < (size_t)(9 + request[8])) return (int)size;
   uint8_t instruction = request[9], confirm = 0, payload[32] = {0};
+  clock_ticks += command_ms[instruction];
   size_t extra = 0;
   if (instruction == 0x3c) {
     memcpy(last_led, request + 10, 4); led_commands++;
@@ -172,8 +177,12 @@ int uart_write_bytes(uart_port_t port, const void *data, size_t size) {
     if (reject_capture) confirm = 2;
     else automatic_light(FP_LED_BLUE);
   }
+  else if (instruction == 0x02) confirm = extract_confirm;
+  else if (instruction == 0x03) {
+    extra = 2; confirm = slot_match ? 0 : 8; payload[1] = slot_match ? 50 : 0;
+  }
   else if (instruction == 0x04) {
-    search_commands++;
+    search_commands++; confirm = search_confirm;
     automatic_light(no_match ? FP_LED_RED : FP_LED_GREEN);
     extra = 4; payload[1] = search_slot; payload[3] = no_match ? 0 : 90;
   } else if (instruction == 0x0f) {

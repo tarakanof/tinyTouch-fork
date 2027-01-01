@@ -40,6 +40,7 @@ typedef struct { int baud_rate, data_bits, parity, stop_bits, flow_ctrl, source_
 #define NVS_READWRITE 1
 #define NVS_READONLY 0
 TickType_t xTaskGetTickCount(void);
+int64_t esp_timer_get_time(void);
 void vTaskDelay(TickType_t ticks);
 SemaphoreHandle_t xSemaphoreCreateMutex(void);
 int xSemaphoreTake(SemaphoreHandle_t mutex, TickType_t ticks);

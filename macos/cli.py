@@ -177,7 +177,7 @@ SETTINGS = {
     "piv_delay_ms": SettingSpec("PIV_DELAY", "PIV PIN delay (ms)", "Delay before automatic PIN entry after the smart card is ready.", "50", 0, 5000),
     "typing_delay_ms": SettingSpec("TYPE_DELAY", "Typing delay (ms)", "Set the delay after each HID key press and release.", "1", 1, 100),
     "submit_enter": SettingSpec("SUBMIT_ENTER", "Submit Enter", "Press Enter after typing the password or the automatic PIV PIN.", "on", choices={"off": 0, "on": 1}),
-    "touch_cooldown_ms": SettingSpec("COOLDOWN", "Touch cooldown (ms)", "Minimum interval between touch actions.", "800", 100, 5000),
+    "touch_cooldown_ms": SettingSpec("COOLDOWN", "Touch cooldown (ms)", "Minimum interval after a matched touch.", "800", 100, 5000),
     "led_idle_color": SettingSpec("LED_IDLE_COLOR", "Idle color", "Set the sensor ring color for idle operation and enrollment.", "blue", choices=LED_COLORS, capability="custom_config"),
     "led_success_color": SettingSpec("LED_SUCCESS_COLOR", "Success color", "Set the sensor ring color after a fingerprint match.", "green", choices=LED_COLORS, capability="custom_config"),
     "led_failure_color": SettingSpec("LED_FAILURE_COLOR", "Failure color", "Set the sensor ring color after a failed fingerprint match.", "red", choices=LED_COLORS, capability="custom_config"),
