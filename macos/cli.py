@@ -834,9 +834,13 @@ def install_helper(*, check_saved: bool = False) -> None:
         "KeepAlive": True,
         "ProcessType": "Interactive",
         "ThrottleInterval": 1,
-        "StandardOutPath": str(LOG_DIR / "helper.log"),
         "StandardErrorPath": str(LOG_DIR / "helper.err"),
-        "EnvironmentVariables": {"TINYTOUCH_SERVICE_SCHEMA": "3"},
+        # The helper reopens the current log after rotation. A launchd stdout
+        # descriptor would keep the renamed file open across rotations.
+        "EnvironmentVariables": {
+            "TINYTOUCH_SERVICE_SCHEMA": "3",
+            "TINYTOUCH_DIAGNOSTIC_LOG": str(LOG_DIR / "helper.log"),
+        },
     }
     # Use the foreground lock so a replacement cannot interrupt another CLI's
     # USB session or remove its lease while changing the LaunchAgent.

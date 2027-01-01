@@ -11,6 +11,7 @@ import select
 import tempfile
 import threading
 import time
+from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
 from typing import BinaryIO, Callable
@@ -358,10 +359,19 @@ def diagnostic(event: str, *, level: str = "info", **fields: object) -> None:
         print(line, end="", flush=True)
         return
     path = Path(configured_path)
-    with _DIAGNOSTIC_LOCK:
+    # A full disk or an unwritable log must not stop the HID worker.
+    with _DIAGNOSTIC_LOCK, suppress(OSError):
         path.parent.mkdir(parents=True, exist_ok=True)
         try:
-            if path.stat().st_size + len(line.encode("utf-8")) > MAX_DIAGNOSTIC_BYTES:
+            size = path.stat().st_size
+            if size + len(line.encode("utf-8")) > MAX_DIAGNOSTIC_BYTES:
+                # Before rotation was enabled, launchd appended without a cap.
+                # Start one byte earlier to preserve a line exactly at the limit.
+                if size > MAX_DIAGNOSTIC_BYTES:
+                    with path.open("rb") as legacy:
+                        legacy.seek(-MAX_DIAGNOSTIC_BYTES - 1, os.SEEK_END)
+                        tail = legacy.read(MAX_DIAGNOSTIC_BYTES + 1).partition(b"\n")[2]
+                    atomic_write_bytes(path, tail)
                 older = path.with_suffix(path.suffix + ".2")
                 previous = path.with_suffix(path.suffix + ".1")
                 older.unlink(missing_ok=True)

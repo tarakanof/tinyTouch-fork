@@ -244,8 +244,8 @@ current USB visibility.
 |---|---|
 | `~/Library/LaunchAgents/com.tinytouch.helper.plist` | HID background service |
 | `~/Library/Application Support/tinyTouch/` | CLI bundles, helper coordination, replay state, and per-device settings |
-| `~/Library/Logs/tinyTouch/helper.log` | HID helper standard output |
-| `~/Library/Logs/tinyTouch/helper.err` | HID helper diagnostics |
+| `~/Library/Logs/tinyTouch/helper.log` | HID helper diagnostics. Rotates at 2 MiB and keeps two older files, `helper.log.1` and `helper.log.2`. |
+| `~/Library/Logs/tinyTouch/helper.err` | HID helper standard error |
 
 The login Keychain stores secrets. Run setup on each Mac.
 

@@ -153,6 +153,12 @@ class LaunchAgentLifecycleTests(unittest.TestCase):
             cli.install_helper()
         payload = cli.plistlib.loads(self.agent.read_bytes())
         self.assertEqual(payload["ProgramArguments"], [str(executable), "_helper"])
+        self.assertEqual(
+            payload["EnvironmentVariables"]["TINYTOUCH_DIAGNOSTIC_LOG"],
+            str(cli.LOG_DIR / "helper.log"),
+        )
+        self.assertNotIn("StandardOutPath", payload)
+        self.assertEqual(payload["StandardErrorPath"], str(cli.LOG_DIR / "helper.err"))
         self.assertEqual(self.process.call_args.args[0], [
             str(executable), "_helper", "--check-credentials",
         ])
