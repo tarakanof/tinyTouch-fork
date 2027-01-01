@@ -62,8 +62,23 @@ entry has a monotonic millisecond timestamp:
 
 `hid_response` means a response arrived; `hid_typing` follows successful verification.
 Failures end in `hid_failed`. A legacy multi-host fallback is marked
-`hid_legacy_retry`. Logs contain no passwords or key material. The 32-entry ring
+`hid_legacy_retry`. Logs contain no passwords or key material. The 64-entry ring
 holds only recent activity, so retrieve it shortly after a test.
+
+Each finished scan also logs where the sensor time went, right after
+`finger_matched` or `finger_no_match`. Here the time is in `value`, not `ms`:
+
+| Event | Value |
+|---|---|
+| `scan_image_ms` | Touch until the sensor accepted an image |
+| `scan_image_tries` | Capture attempts needed for that image |
+| `scan_extract_ms` | Extracting features from the image |
+| `scan_extract_error` | Sensor code when extraction failed (255: no reply); no search follows |
+| `scan_search_ms` | Searching the enrolled templates |
+| `scan_fallback_ms` | Comparing slots one by one after the search found nothing |
+
+`scan_fallback_ms` after `finger_matched` means the search missed a finger that the
+slot-by-slot pass then accepted.
 
 Compare several first unlocks after connection, steady-state unlocks, and wake from
 sleep. Check the actual login field as well as logs: completed USB transfers do not

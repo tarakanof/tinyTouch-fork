@@ -522,7 +522,7 @@ or an update instruction. The CLI does not substitute defaults for missing value
 | `typing_delay_ms` | 1–100 | 1 | Delay after HID key press and release |
 | `piv_delay_ms` | 0–5000 | 50 | Delay before touch-login PIN entry after PIV selection and USB/HID readiness |
 | `submit_enter` | 0 or 1 | 1 | Type Enter after the HID password |
-| `touch_cooldown_ms` | 100–5000 | 800 | Minimum interval between touch actions |
+| `touch_cooldown_ms` | 100–5000 | 800 | Minimum interval after a matched touch |
 
 `STATUS` reports `piv_delay_ms`, so the CLI verifies that setting after saving it.
 It applies to the next touch login without reconnecting. The other settings are also returned by `STATUS` and verified after saving.

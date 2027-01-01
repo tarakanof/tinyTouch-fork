@@ -9,7 +9,6 @@
 static int64_t authorized_until;
 static bool serial_connected = true;
 static char last_reply[256];
-static int64_t esp_timer_get_time(void) { return clock_ticks; }
 static bool tud_cdc_connected(void) { return serial_connected; }
 static void reply(const char *line) { snprintf(last_reply, sizeof(last_reply), "%s", line); }
 static void enroll_prompt(const char *event) {

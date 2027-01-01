@@ -7,6 +7,7 @@
 #include "driver/uart.h"
 #include "esp_log.h"
 #include "esp_system.h"
+#include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
@@ -498,11 +499,23 @@ void fingerprint_wait_for_touch(void) {
   xSemaphoreTake(touch_signal, pdMS_TO_TICKS(100));
 }
 
+// Protected by fp_mutex; copied into the result before the mutex is released.
+static fingerprint_scan_timing_t scan_timing;
+
+static uint32_t elapsed_ms(int64_t since_us) {
+  return (uint32_t)((esp_timer_get_time() - since_us) / 1000);
+}
+
 static fingerprint_match_t fingerprint_match_captured(bool quiet) {
   fingerprint_match_t no_match = {0};
   uint8_t confirm = 0xff;
   uint8_t img2tz[] = {0x01};
-  if (!fp_command(0x02, img2tz, sizeof(img2tz), &confirm, NULL, NULL, 2000) || confirm != 0x00) {
+  int64_t step_started = esp_timer_get_time();
+  bool extracted = fp_command(0x02, img2tz, sizeof(img2tz), &confirm, NULL, NULL, 2000) &&
+                   confirm == 0x00;
+  scan_timing.extract_ms = elapsed_ms(step_started);
+  if (!extracted) {
+    scan_timing.extract_error = confirm;
     if (!quiet) {
       ESP_LOGW(TAG, "img2tz failed confirm=0x%02x", confirm);
       show_result(false);
@@ -518,7 +531,11 @@ static fingerprint_match_t fingerprint_match_captured(bool quiet) {
   };
   uint8_t search_data[4];
   size_t search_len = sizeof(search_data);
-  if (!fp_command(0x04, search_params, sizeof(search_params), &confirm, search_data, &search_len, 2000)) {
+  step_started = esp_timer_get_time();
+  bool searched = fp_command(0x04, search_params, sizeof(search_params), &confirm, search_data,
+                             &search_len, 2000);
+  scan_timing.search_ms = elapsed_ms(step_started);
+  if (!searched) {
     if (!quiet) ESP_LOGW(TAG, "search command failed");
   } else if (confirm == 0x00 && search_len == sizeof(search_data)) {
     uint16_t score = ((uint16_t)search_data[2] << 8) | search_data[3];
@@ -535,6 +552,8 @@ static fingerprint_match_t fingerprint_match_captured(bool quiet) {
     ESP_LOGW(TAG, "search failed confirm=0x%02x len=%u", confirm, (unsigned)search_len);
   }
 
+  step_started = esp_timer_get_time();
+  scan_timing.fallback_ran = true;
   for (uint16_t slot = 0; slot <= END_SLOT; slot++) {
     if (!template_usable(slot)) continue;
     uint8_t load_params[] = {0x02, (uint8_t)(slot >> 8), (uint8_t)(slot & 0xff)};
@@ -555,6 +574,7 @@ static fingerprint_match_t fingerprint_match_captured(bool quiet) {
     if (confirm == 0x00 && match_len == sizeof(match_data)) {
       uint16_t score = ((uint16_t)match_data[0] << 8) | match_data[1];
       if (score > 0) {
+        scan_timing.fallback_ms = elapsed_ms(step_started);
         ESP_LOGI(TAG, "fingerprint match: ok slot=%u score=%u", slot, score);
         if (!quiet) show_result(true);
         return (fingerprint_match_t){.slot = event_slot(slot), .score = score};
@@ -565,6 +585,7 @@ static fingerprint_match_t fingerprint_match_captured(bool quiet) {
     }
   }
 
+  scan_timing.fallback_ms = elapsed_ms(step_started);
   if (!quiet) show_result(false);
   return no_match;
 }
@@ -591,7 +612,9 @@ bool fingerprint_try_poll_match(fingerprint_match_t *match) {
     // acknowledged "no finger" result permits another capture attempt.
     return !replied || confirm != 0x02;
   }
+  scan_timing = (fingerprint_scan_timing_t){.image_at_us = esp_timer_get_time()};
   *match = fingerprint_match_captured(true);
+  match->timing = scan_timing;
   schedule_result_led(match->slot != 0);
   fp_give();
   return true;

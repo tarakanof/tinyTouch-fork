@@ -5,9 +5,20 @@
 #include "finger_profiles.h"
 #include "device_config.h"
 
+// Where one scan spent its time. Diagnostic only; never used to authorize.
+typedef struct {
+  int64_t image_at_us;     // When the sensor accepted an image; 0 if it never did.
+  uint32_t extract_ms;
+  uint32_t search_ms;
+  uint32_t fallback_ms;
+  bool fallback_ran;       // The per-slot pass after an unsuccessful search.
+  uint8_t extract_error;   // Sensor confirmation code; 0 when extraction worked.
+} fingerprint_scan_timing_t;
+
 typedef struct {
   uint16_t slot;
   uint16_t score;
+  fingerprint_scan_timing_t timing;
 } fingerprint_match_t;
 
 void fingerprint_init(void);
